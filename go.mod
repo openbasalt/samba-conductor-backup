@@ -7,11 +7,11 @@ go 1.27.4
 // directory overrides the pins for local development (CONTRIBUTING.md).
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/go-ldap/ldap/v3 v3.4.15
 	github.com/openbasalt/samba-conductor-ad v0.0.0-20261009012208-17469fcb3764
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
