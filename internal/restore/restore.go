@@ -51,6 +51,13 @@ type Options struct {
 	// AcceptOlder.
 	Seen        []runner.Mark
 	AcceptOlder bool
+	// NTACLXattr is where the restored DC's Samba keeps NT ACLs
+	// (--ntacl-xattr, read with sambaconf.ParseNTACLXattr): "" for Samba's
+	// default (security.NTACL), or sambaconf.NTACLXattrUser for a DC that
+	// may not write security.* attributes (a container without
+	// CAP_SYS_ADMIN). It goes into the restore's configuration and decides
+	// how the SYSVOL ACLs are checked.
+	NTACLXattr string
 	// Now is the clock (tests).
 	Now func() time.Time
 }
@@ -69,7 +76,10 @@ type Result struct {
 	// SysvolACL says how the sysvol ACLs were made right (restored from
 	// the backup or rebuilt from the directory) and verified.
 	SysvolACL string
-	Duration  time.Duration
+	// Warnings the operator must read before using the restored tree
+	// (NextSteps prints them first).
+	Warnings []string
+	Duration time.Duration
 }
 
 // Run downloads, verifies, decrypts and restores a backup.
@@ -80,6 +90,12 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 	}
 	if !filepath.IsAbs(o.Target) || filepath.Clean(o.Target) != o.Target {
 		return nil, errors.New("--target must be a clean absolute path")
+	}
+	if o.NTACLXattr != "" && o.NTACLXattr != sambaconf.NTACLXattrUser {
+		return nil, fmt.Errorf("invalid NT ACL attribute %q", o.NTACLXattr)
+	}
+	if w := ntaclXattrWarning(o.NTACLXattr); w != "" {
+		fmt.Fprintln(log, "WARNING:", w)
 	}
 	sambaDir := filepath.Join(o.Target, "samba")
 	if entries, err := os.ReadDir(sambaDir); err == nil && len(entries) > 0 {
@@ -103,8 +119,12 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 		}
 	}
 	fmt.Fprintf(log, "backup %s from %s (%d bytes, sha256 %s)\n", b.ID, s.Name(), b.Manifest.Size, b.Manifest.SHA256)
-	if err := os.MkdirAll(o.Target, 0o700); err != nil {
+	tgt, err := prepareTarget(o.Target)
+	if err != nil {
 		return nil, err
+	}
+	if tgt.warning != "" {
+		fmt.Fprintln(log, "WARNING:", tgt.warning)
 	}
 	work, err := os.MkdirTemp(o.Target, ".restore-")
 	if err != nil {
@@ -170,9 +190,12 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 	// the backup file was scanned for links and names leaving the target.
 	op := sambaconf.RestoreOp{DomainBackupRestore: sambatool.DomainBackupRestore{BackupFile: filepath.Join(plain, filepath.FromSlash(meta.SambaFile)),
 		TargetDir: sambaDir, NewServerName: name, HostIP: o.HostIP}, ConfigFile: filepath.Join(work, "restore-smb.conf")}
-	expect, err := sambaconf.Prepare(op.BackupFile, op.ConfigFile, name, o.Realm, sambaDir)
+	expect, err := sambaconf.Prepare(op.BackupFile, op.ConfigFile, name, o.Realm, sambaDir, o.NTACLXattr)
 	if err != nil {
 		return nil, err
+	}
+	if expect.NTACLXattr != "" {
+		fmt.Fprintf(log, "NT ACLs in %s (acl_xattr:security_acl_name, --ntacl-xattr)\n", expect.NTACLXattr)
 	}
 	cmdline, err := sambatool.Preview(r, op)
 	if err != nil {
@@ -196,11 +219,17 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 	if !expect.SysvolNTACLs {
 		fmt.Fprintln(log, "warning: the backup carries no sysvol NT ACLs; rebuilding them from the directory (samba-tool ntacl sysvolreset)")
 	}
-	aclDetail, err := sambaconf.SysvolACLs(ctx, r, filepath.Join(sambaDir, "etc", "smb.conf"), expect.SysvolNTACLs)
+	aclDetail, err := sambaconf.SysvolACLs(ctx, r, filepath.Join(sambaDir, "etc", "smb.conf"), expect.SysvolNTACLs, expect.NTACLXattr)
 	if err != nil {
 		return nil, fmt.Errorf("%w (the restored domain is in %s)", err, sambaDir)
 	}
 	fmt.Fprintln(log, "sysvol ACLs:", aclDetail)
+	// samba-tool creates the tree under the process umask: open the
+	// directories on the way to SYSVOL to every user (Samba serves SYSVOL
+	// as the connecting user).
+	if err := openSambaTree(o.Target); err != nil {
+		return nil, fmt.Errorf("restored tree: %w (the restored domain is in %s)", err, sambaDir)
+	}
 	res := &Result{Meta: meta, BackupID: b.ID, ServerName: name, SambaDir: sambaDir, FilesDir: filepath.Join(o.Target, "files"),
 		SysvolACL: aclDetail}
 
@@ -240,6 +269,14 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 			}
 			res.Conductor, res.ConductorInstalled = installed, true
 		}
+	}
+	// Only now, with the restore complete, do the directories this run
+	// created become traversable.
+	if err := tgt.open(); err != nil {
+		return nil, err
+	}
+	if tgt.warning != "" {
+		res.Warnings = append(res.Warnings, tgt.warning)
 	}
 	res.Duration = time.Since(start)
 	return res, nil
@@ -282,6 +319,35 @@ func tlsMode(param string) os.FileMode {
 		return 0o600
 	}
 	return 0o644
+}
+
+// ntaclXattrWarning: user.NTACL is for the DC container image, which
+// cannot write security.* attributes. Where that is possible (CAP_SYS_ADMIN)
+// it is the weaker choice: any local user who may write a file may also
+// change its user.* attributes, its NT ACL among them.
+func ntaclXattrWarning(x string) string {
+	if x != sambaconf.NTACLXattrUser || !capSysAdmin() {
+		return ""
+	}
+	return "--ntacl-xattr user.NTACL on a host that can write security.NTACL (CAP_SYS_ADMIN): any local user who can write a " +
+		"SYSVOL file could then change its NT ACL. The option is meant for the DC container image; on a host, restore without it"
+}
+
+// capSysAdmin reports whether this process holds CAP_SYS_ADMIN (bit 21 of
+// CapEff in /proc/self/status): true on a host as root, false in the DC
+// container image.
+var capSysAdmin = func() bool {
+	b, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "CapEff:"); ok {
+			caps, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+			return err == nil && caps&(1<<21) != 0
+		}
+	}
+	return false
 }
 
 // exists reports whether p is there (without following a final link).
@@ -346,6 +412,9 @@ func NextSteps(r *Result) string {
 	b.WriteString("SIDs and GUIDs are those of the backup. Every FSMO role is now held by this DC and the old DCs were removed\n")
 	b.WriteString("from the restored database; the krbtgt keys were renewed (tickets of the old domain are invalid).\n")
 	fmt.Fprintf(&b, "The host must be named %s.%s (this DC's new name).\n\n", strings.ToLower(r.ServerName), domain)
+	for _, w := range r.Warnings {
+		fmt.Fprintf(&b, "WARNING: %s.\n\n", w)
+	}
 	b.WriteString("Next steps (full-forest recovery, conductor/docs/restore.md):\n")
 	fmt.Fprintf(&b, "  1. Make sure no old DC of %s is running on the network.\n", r.Meta.Realm)
 	fmt.Fprintf(&b, "  2. Use the restored configuration:\n       systemctl stop samba-ad-dc\n       mv /etc/samba/smb.conf /etc/samba/smb.conf.pre-restore\n       ln -s %s/etc/smb.conf /etc/samba/smb.conf\n       cp %s/private/krb5.conf /etc/krb5.conf\n", r.SambaDir, r.SambaDir)

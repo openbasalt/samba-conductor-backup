@@ -20,6 +20,11 @@
 //     an allowlist (the parameters `make_smbconf` writes for a restored DC,
 //     with the values they must have) and rewritten in canonical form before
 //     Samba starts. Anything else is dropped; a refused construct fails.
+//
+// The restoring host may ask for one more [global] parameter, never taken
+// from the backup: "acl_xattr:security_acl_name = user.NTACL" (NTACLXattr),
+// for a DC whose Samba keeps NT ACLs in user.NTACL because it may not write
+// security.* attributes (a container without CAP_SYS_ADMIN).
 package sambaconf
 
 import (
@@ -188,6 +193,32 @@ var (
 	pathRE = regexp.MustCompile(`^/[A-Za-z0-9._/+-]+$`)
 )
 
+// The extended attribute Samba keeps NT ACLs in ("acl_xattr:security_acl_name").
+const (
+	// NTACLXattrSecurity is Samba's default: writing it needs CAP_SYS_ADMIN.
+	NTACLXattrSecurity = "security.NTACL"
+	// NTACLXattrUser is what a DC uses when it may not write security.*
+	// attributes (the Samba Conductor DC container image).
+	NTACLXattrUser = "user.NTACL"
+)
+
+// ntaclXattrParam is the parameter that names it.
+const ntaclXattrParam = "acl_xattr:security_acl_name"
+
+// ParseNTACLXattr reads the --ntacl-xattr value of a restore: exactly
+// NTACLXattrSecurity or NTACLXattrUser (attribute names are case
+// sensitive). It returns the value for Expect.NTACLXattr: "" for Samba's
+// default, so the generated configuration then has no such line.
+func ParseNTACLXattr(s string) (string, error) {
+	switch s {
+	case "", NTACLXattrSecurity:
+		return "", nil
+	case NTACLXattrUser:
+		return NTACLXattrUser, nil
+	}
+	return "", fmt.Errorf("invalid NT ACL attribute %q: %s (Samba's default) or %s", s, NTACLXattrSecurity, NTACLXattrUser)
+}
+
 // functionalLevels are the values of "ad dc functional level" Samba
 // accepts. A domain above 2008 R2 needs the parameter: Samba refuses to
 // start when it maps to a level below the domain's.
@@ -213,6 +244,11 @@ type Expect struct {
 	// SysvolNTACLs: the backup carries the sysvol NT ACLs (set by
 	// Prepare); without them the restore rebuilds them (SysvolACLs).
 	SysvolNTACLs bool
+	// NTACLXattr is "" (Samba's default, security.NTACL) or NTACLXattrUser:
+	// set by the restoring host (restore --ntacl-xattr), never by the
+	// backup. With NTACLXattrUser the configuration carries
+	// "acl_xattr:security_acl_name = user.NTACL".
+	NTACLXattr string
 }
 
 // Validate checks the expectation itself.
@@ -228,6 +264,8 @@ func (e Expect) Validate() error {
 		return fmt.Errorf("invalid target directory %q", e.TargetDir)
 	case e.FunctionalLevel != "" && !functionalLevels[e.FunctionalLevel]:
 		return fmt.Errorf("invalid functional level %q", e.FunctionalLevel)
+	case e.NTACLXattr != "" && e.NTACLXattr != NTACLXattrUser:
+		return fmt.Errorf("invalid NT ACL attribute %q", e.NTACLXattr)
 	}
 	return nil
 }
@@ -239,7 +277,9 @@ func (e Expect) Validate() error {
 // backup sets it (make_smbconf keeps it from the configuration samba-tool
 // loaded, and Samba does not start a domain above 2008 R2 without it).
 // Nothing else is needed to start the restored domain: every other
-// parameter keeps Samba's compiled-in default.
+// parameter keeps Samba's compiled-in default. The one exception is the NT
+// ACL attribute a host without CAP_SYS_ADMIN asks for (NTACLXattr): Samba
+// would otherwise write security.NTACL and be refused.
 func (e Expect) global() []Param {
 	t := e.TargetDir
 	ps := []Param{
@@ -255,6 +295,9 @@ func (e Expect) global() []Param {
 	}
 	if e.FunctionalLevel != "" {
 		ps = append(ps, Param{Key: "ad dc functional level", Value: e.FunctionalLevel})
+	}
+	if e.NTACLXattr == NTACLXattrUser {
+		ps = append(ps, Param{Key: ntaclXattrParam, Value: NTACLXattrUser})
 	}
 	return ps
 }
@@ -443,6 +486,9 @@ func sameValue(norm, got, want string) bool {
 	case "serverrole":
 		g := strings.Join(strings.Fields(strings.ToLower(got)), " ")
 		return g == want || g == "dc" || g == "active directory dc"
+	case ntaclXattrParam:
+		// Attribute names are case sensitive.
+		return got == want
 	default:
 		return strings.EqualFold(got, want)
 	}

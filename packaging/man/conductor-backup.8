@@ -54,11 +54,23 @@ Apply the retention policy.
 .PP
 Anywhere with read access to the bucket (root, with the offline key):
 .TP
-.B restore ID|latest \-\-identity FILE \-\-target DIR \-\-newservername NAME [\-\-accept\-older]
+.B restore ID|latest \-\-identity FILE \-\-target DIR \-\-newservername NAME [\-\-accept\-older] [\-\-ntacl\-xattr security.NTACL|user.NTACL]
 Restore a backup with samba-tool domain backup restore. With latest, it
 prints the backup's age and refuses when this host has seen a newer backup
 (on a domain controller or a drill host) that is no longer there, unless
-\-\-accept\-older is given.
+\-\-accept\-older is given. \-\-ntacl\-xattr user.NTACL is for a domain
+controller whose Samba keeps NT ACLs in user.NTACL because it may not write
+security.* attributes (the DC container image): the restore configuration
+names that attribute and the SYSVOL ACLs are rebuilt and checked there. The
+default, security.NTACL, is Samba's own. Do not use user.NTACL on a host
+with local users: anyone who can write a file can change its user.*
+attributes, and so its NT ACL; the restore warns when the host could write
+security.NTACL. It also needs Samba's Python modules on the interpreter's
+own path (not a Samba built from source under /usr/local/samba).
+The target directory, and missing parents, are created and made
+traversable by every user once the restore succeeded (the DC serves
+SYSVOL from it); an existing target must be searchable by others and
+writable only by root.
 .PP
 On a drill host (root, never a domain controller):
 .TP

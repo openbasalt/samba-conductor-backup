@@ -1,13 +1,10 @@
 package drill
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -50,50 +47,8 @@ func hostKDC(ctx context.Context, sambaTool string) (string, error) {
 	}
 }
 
-// scriptInterpreter reads a script's #! line: "/usr/bin/python3" or
-// "/usr/bin/env python3" (looked up in the sandbox's PATH).
-func scriptInterpreter(script string) (string, error) {
-	f, err := os.Open(script)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	line, err := bufio.NewReader(f).ReadString('\n')
-	if err != nil && line == "" {
-		return "", fmt.Errorf("%s: %w", script, err)
-	}
-	if !strings.HasPrefix(line, "#!") {
-		return "", fmt.Errorf("%s has no #! line", script)
-	}
-	f2 := strings.Fields(strings.TrimPrefix(line, "#!"))
-	if len(f2) == 0 {
-		return "", fmt.Errorf("%s: empty #! line", script)
-	}
-	interp := f2[0]
-	if filepath.Base(interp) == "env" {
-		var name string
-		for _, a := range f2[1:] {
-			if !strings.HasPrefix(a, "-") {
-				name = a
-				break
-			}
-		}
-		if name == "" || strings.Contains(name, "/") {
-			return "", fmt.Errorf("%s: unreadable #! line %q", script, strings.TrimSpace(line))
-		}
-		for _, dir := range []string{"/usr/local/bin", "/usr/bin", "/bin"} {
-			p := filepath.Join(dir, name)
-			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-				return p, nil
-			}
-		}
-		return "", fmt.Errorf("%s: %s not found", script, name)
-	}
-	if !filepath.IsAbs(interp) {
-		return "", fmt.Errorf("%s: relative interpreter %q", script, interp)
-	}
-	return interp, nil
-}
+// scriptInterpreter reads a script's #! line (sambaconf.ScriptInterpreter).
+var scriptInterpreter = sambaconf.ScriptInterpreter
 
 // errKDCMismatch: the backup and the drill host use different KDCs.
 var errKDCMismatch = errors.New("unsupported drill: KDC flavours differ")

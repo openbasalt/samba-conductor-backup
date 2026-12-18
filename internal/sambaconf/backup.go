@@ -231,8 +231,9 @@ func (o RestoreOp) Command() (sambatool.Command, error) {
 // (configPath, a new 0600 file). It returns the expectation Sanitize
 // checks the restored configuration against, with the backup's KDC flavour
 // (BackupInfo.KDC) in BackupKDC and whether it carries the sysvol NT ACLs
-// in SysvolNTACLs.
-func Prepare(backupFile, configPath, netbiosName, realm, targetDir string) (Expect, error) {
+// in SysvolNTACLs. ntaclXattr is the restoring host's NT ACL attribute
+// (Expect.NTACLXattr: "" for Samba's default, or NTACLXattrUser).
+func Prepare(backupFile, configPath, netbiosName, realm, targetDir, ntaclXattr string) (Expect, error) {
 	info, err := ScanBackupInfo(backupFile)
 	if err != nil {
 		return Expect{}, err
@@ -242,7 +243,7 @@ func Prepare(backupFile, configPath, netbiosName, realm, targetDir string) (Expe
 		return Expect{}, err
 	}
 	e := Expect{NetbiosName: strings.ToUpper(netbiosName), Workgroup: bc.Workgroup, Realm: strings.ToUpper(realm), TargetDir: targetDir,
-		FunctionalLevel: bc.FunctionalLevel, BackupKDC: info.KDC, SysvolNTACLs: info.SysvolNTACLs}
+		FunctionalLevel: bc.FunctionalLevel, BackupKDC: info.KDC, SysvolNTACLs: info.SysvolNTACLs, NTACLXattr: ntaclXattr}
 	conf, err := Generate(e)
 	if err != nil {
 		return Expect{}, err

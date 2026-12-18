@@ -277,12 +277,28 @@ parameter keeps Samba's compiled-in default:
 | | `server role` | `active directory domain controller` |
 | | `private dir`, `lock dir`, `state directory`, `cache directory`, `binddns dir` | `TARGET/private`, `TARGET`, `TARGET/state`, `TARGET/cache`, `TARGET/bind-dns` |
 | | `ad dc functional level` | the backup's level (checked as above), only when the backup sets it; `make_smbconf` keeps it from the configuration samba-tool loaded |
+| | `acl_xattr:security_acl_name` | `user.NTACL`, only when the restoring host asks for it (`restore --ntacl-xattr user.NTACL`), never taken from the backup |
 | `[sysvol]` | `path`, `read only` | `TARGET/state/sysvol`, `no` |
 | `[netlogon]` | `path`, `read only` | `TARGET/state/sysvol/<realm>/scripts`, `no` |
 
 `TARGET` is samba-tool's target directory (the drill's throwaway restore
 directory, or `--target`/samba for `restore`). Paths are compared exactly,
 after cleaning, and may not contain substitutions (`%`).
+
+`acl_xattr:security_acl_name` names the extended attribute Samba keeps NT
+ACLs in. Samba's default, `security.NTACL`, needs `CAP_SYS_ADMIN` to
+write; a DC without it (the DC container image) keeps them in
+`user.NTACL`, and a restore on it with the default would have SYSVOL ACLs
+written to an attribute it may not write. So `restore --ntacl-xattr`
+takes exactly `security.NTACL` (the default: no line) or `user.NTACL`
+(the line above, with that value, compared case-sensitively). The backup's
+own value plays no part, the drill always uses the default (its sandbox
+holds `CAP_SYS_ADMIN` in its user namespace), and nothing else about the
+parameter can be set. `user.NTACL` is for the container image only: on a
+host, any local user who can write a file can change its `user.*`
+attributes and so its NT ACL, while `security.*` needs `CAP_SYS_ADMIN`.
+The restore warns when it runs with `user.NTACL` and holds `CAP_SYS_ADMIN`
+(a host as root).
 
 After a real restore, the operator's custom parameters (TLS files and
 DNS forwarders, for example) are in `etc/smb.conf.orig` for review; copy them over by
@@ -309,6 +325,46 @@ restored `smb.conf` was checked:
    from the group policy objects in the restored directory;
 3. in every case run `samba-tool ntacl sysvolcheck`. A failure fails the
    restore, and fails the drill through its `sysvol_acl` check.
+
+With `--ntacl-xattr user.NTACL`, step 2 is the same command (the restored
+configuration names the attribute, and Samba's file system layer writes
+there). Step 3 cannot be `sysvolcheck` as is: it reads every ACL twice,
+through that layer and directly from the attribute, and its direct read is
+always `security.NTACL`, which such a DC never has. The restore runs the
+same samba-tool command instead with its direct read set to `user.NTACL`
+(a fixed Python statement before samba-tool's own entry point, run with
+the interpreter of samba-tool's `#!` line in isolated mode, the restored
+configuration as its only argument), so both reads check `user.NTACL`. If
+a Samba version stops taking the attribute name from where that statement
+sets it, the direct read goes back to `security.NTACL`, finds nothing and
+the restore fails; it cannot pass without reading `user.NTACL`. The
+statement runs in isolated mode, so it finds Samba's modules only on the
+interpreter's own path: with a Samba built from source under
+`/usr/local/samba` it cannot import them, and the restore fails after the
+restored tree is in place.
+
+Samba serves SYSVOL and NETLOGON as the connecting user, so every user
+must be able to traverse the directories above them, whatever umask the
+restore ran under:
+
+- the directories `restore` creates for `--target` (the target and any
+  missing parent) are created 0700 and become 0755 only once the restore
+  succeeded;
+- an existing target is never changed: it must be searchable by others
+  and must not be writable by group or others, or the restore stops
+  before it downloads anything;
+- an existing parent that others cannot search (such as `/root`) is
+  reported at the start and in the next steps: the tree restored there
+  can be inspected, not served;
+- after the SYSVOL ACLs are made right, `TARGET/samba` and
+  `TARGET/samba/state` (which samba-tool creates under the umask) get
+  search for group and others, and `TARGET/samba/state/sysvol` gets read
+  and search too when it carries no POSIX ACL (with one, as Samba sets it,
+  the ACL decides). A symbolic link at any of them fails the restore.
+
+The backup's host files (`TARGET/files`), conductor's database
+(`TARGET/conductor`), Samba's private directory and the work directory keep
+their own 0700 modes.
 
 In the drill both run in the sandbox, as root of its user namespace, on
 the restore tmpfs it owns; the IDs in the POSIX ACLs (from 3000000, as

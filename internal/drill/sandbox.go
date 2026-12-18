@@ -245,7 +245,7 @@ const sysvolACLCheckName = "sysvol_acl"
 // sysvolACLCheck makes the restored sysvol ACLs right and reports it as
 // the sysvol_acl check (sambaconf.SysvolACLs).
 func sysvolACLCheck(ctx context.Context, r *sambatool.Runner, spec SandboxSpec) helper.DrillCheck {
-	detail, err := sambaconf.SysvolACLs(ctx, r, filepath.Join(spec.TargetDir, "etc", "smb.conf"), spec.SysvolNTACLs)
+	detail, err := sambaconf.SysvolACLs(ctx, r, filepath.Join(spec.TargetDir, "etc", "smb.conf"), spec.SysvolNTACLs, "")
 	if err != nil {
 		logf("sysvol ACLs: %v", err)
 		return helper.DrillCheck{Name: sysvolACLCheckName, OK: false, Detail: err.Error()}

@@ -223,6 +223,100 @@ func TestFunctionalLevel(t *testing.T) {
 	}
 }
 
+// TestParseNTACLXattr: --ntacl-xattr takes exactly Samba's default or
+// user.NTACL; nothing else, in no other spelling, reaches the allowlist.
+func TestParseNTACLXattr(t *testing.T) {
+	for in, want := range map[string]string{"": "", "security.NTACL": "", "user.NTACL": NTACLXattrUser} {
+		if got, err := ParseNTACLXattr(in); err != nil || got != want {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"user.ntacl", "USER.NTACL", "user.NTACL ", " user.NTACL", "security.ntacl", "trusted.NTACL",
+		"user.NTACL2", "user.NTACL\n", "user.NTACL\ninclude = /etc/x", "user.NTACL;x", "user.NTACL # x", "user", "NTACL", "user.*",
+		"user.NTACL\x00", "%U.NTACL"} {
+		if got, err := ParseNTACLXattr(in); err == nil {
+			t.Errorf("%q accepted as %q", in, got)
+		}
+	}
+}
+
+// TestNTACLXattr: with user.NTACL asked for, the generated configuration
+// carries that one more line, the restored one must carry it with exactly
+// that value, and the canonical form keeps it. Without it nothing changes.
+func TestNTACLXattr(t *testing.T) {
+	const line = "\tacl_xattr:security_acl_name = user.NTACL\n"
+	gen, err := Generate(lab)
+	if err != nil || strings.Contains(string(gen), "acl_xattr") {
+		t.Fatalf("default (%v):\n%s", err, gen)
+	}
+	e := lab
+	e.NTACLXattr = NTACLXattrUser
+	genU, err := Generate(e)
+	if err != nil || string(genU) != strings.Replace(string(gen), "\n\n[sysvol]", "\n"+line+"\n[sysvol]", 1) {
+		t.Fatalf("user.NTACL (%v):\n%s", err, genU)
+	}
+	// What samba-tool writes after restoring with that configuration (it
+	// dumps the loaded [global] parameters, in its own order and spelling).
+	dumped := `# Global parameters
+[global]
+	binddns dir = /var/lib/conductor-backup-drill/d1/restore/bind-dns
+	cache directory = /var/lib/conductor-backup-drill/d1/restore/cache
+	lock directory = /var/lib/conductor-backup-drill/d1/restore
+	netbios name = DRILL
+	private dir = /var/lib/conductor-backup-drill/d1/restore/private
+	realm = LAB.TEST
+	server role = active directory domain controller
+	state directory = /var/lib/conductor-backup-drill/d1/restore/state
+	workgroup = LAB
+	acl_xattr:security_acl_name = user.NTACL
+
+[sysvol]
+	path = /var/lib/conductor-backup-drill/d1/restore/state/sysvol
+	read only = No
+
+[netlogon]
+	path = /var/lib/conductor-backup-drill/d1/restore/state/sysvol/lab.test/scripts
+	read only = No
+`
+	out, rep, err := Sanitize([]byte(dumped), e)
+	if err != nil || len(rep.Dropped) != 0 || !bytes.Equal(out, genU) {
+		t.Fatalf("restored with user.NTACL: %v %v\n%s", err, rep.Dropped, out)
+	}
+	if again, _, err := Sanitize(out, e); err != nil || !bytes.Equal(again, out) {
+		t.Fatalf("canonical form: %v", err)
+	}
+	// Spelled with other spacing and case in the name: the same parameter.
+	spaced := strings.Replace(dumped, "acl_xattr:security_acl_name =", "ACL_XATTR : Security_ACL_Name =", 1)
+	if out, _, err := Sanitize([]byte(spaced), e); err != nil || !bytes.Equal(out, genU) {
+		t.Fatalf("spelling: %v", err)
+	}
+	// Missing, another value or another case: refused.
+	for _, conf := range []string{
+		restored,
+		strings.Replace(dumped, "= user.NTACL", "= security.NTACL", 1),
+		strings.Replace(dumped, "= user.NTACL", "= user.ntacl", 1),
+		strings.Replace(dumped, "= user.NTACL", "= trusted.NTACL", 1),
+		strings.Replace(dumped, "= user.NTACL", "= user.NTACL /etc/hostname", 1),
+		strings.Replace(dumped, "= user.NTACL", "= %U", 1),
+		// Last one wins in Samba: a second, different line is refused too.
+		strings.Replace(dumped, "\n\n[sysvol]", "\n\tacl_xattr:security_acl_name = security.NTACL\n\n[sysvol]", 1),
+	} {
+		_, _, err := Sanitize([]byte(conf), e)
+		refused(t, err)
+	}
+	// Not asked for: the line is not on the allowlist and is dropped, and
+	// so is it in a share section even when asked for.
+	out, rep, err = Sanitize([]byte(dumped), lab)
+	if err != nil || len(rep.Dropped) != 1 || rep.Dropped[0] != "global: acl_xattr:security_acl_name" || !bytes.Equal(out, gen) {
+		t.Fatalf("not asked for: %v %v\n%s", err, rep.Dropped, out)
+	}
+	inShare := strings.Replace(dumped, "\tread only = No\n\n[netlogon]", "\tread only = No\n\tacl_xattr:security_acl_name = user.NTACL\n\n[netlogon]", 1)
+	out, rep, err = Sanitize([]byte(inShare), e)
+	if err != nil || len(rep.Dropped) != 1 || rep.Dropped[0] != "sysvol: acl_xattr:security_acl_name" || !bytes.Equal(out, genU) {
+		t.Fatalf("in [sysvol]: %v %v\n%s", err, rep.Dropped, out)
+	}
+}
+
 func TestExpectValidate(t *testing.T) {
 	for _, e := range []Expect{
 		{NetbiosName: "DRILL", Workgroup: "LAB", Realm: "LAB.TEST", TargetDir: "/t", FunctionalLevel: "2016\ninclude = /etc/hostname"},
@@ -232,6 +326,9 @@ func TestExpectValidate(t *testing.T) {
 		{NetbiosName: "DRILL", Workgroup: "LAB", Realm: "LAB.TEST", TargetDir: "t"},
 		{NetbiosName: "DRILL", Workgroup: "LAB", Realm: "LAB.TEST", TargetDir: "/t/../x"},
 		{NetbiosName: "DRILL", Workgroup: "LAB", Realm: "LAB.TEST", TargetDir: "/t x"},
+		{NetbiosName: "DRILL", Workgroup: "LAB", Realm: "LAB.TEST", TargetDir: "/t", NTACLXattr: "security.NTACL"},
+		{NetbiosName: "DRILL", Workgroup: "LAB", Realm: "LAB.TEST", TargetDir: "/t", NTACLXattr: "user.ntacl"},
+		{NetbiosName: "DRILL", Workgroup: "LAB", Realm: "LAB.TEST", TargetDir: "/t", NTACLXattr: "user.NTACL\ninclude = /etc/x"},
 	} {
 		if _, err := Generate(e); err == nil {
 			t.Errorf("%+v accepted", e)
@@ -357,7 +454,7 @@ func TestScanBackupKDC(t *testing.T) {
 	if info, err = ScanBackupInfo(p); err != nil || info.KDC != KDCMIT {
 		t.Fatalf("mit: %+v %v", info, err)
 	}
-	e, err := Prepare(p, filepath.Join(t.TempDir(), "c"), "drill", "lab.test", "/var/lib/x/restore")
+	e, err := Prepare(p, filepath.Join(t.TempDir(), "c"), "drill", "lab.test", "/var/lib/x/restore", "")
 	if err != nil || e.BackupKDC != KDCMIT {
 		t.Fatalf("prepare: %+v %v", e, err)
 	}
@@ -405,7 +502,7 @@ func TestPrepareAndFinalize(t *testing.T) {
 	target := filepath.Join(dir, "restore")
 	backup := writeBackup(t, tarBytes(t, goodMembers(), true))
 	cfg := filepath.Join(dir, "restore-smb.conf")
-	e, err := Prepare(backup, cfg, "drill", "lab.test", target)
+	e, err := Prepare(backup, cfg, "drill", "lab.test", target, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,15 +518,35 @@ func TestPrepareAndFinalize(t *testing.T) {
 	// level, so samba-tool's restored smb.conf keeps it.
 	fl := goodMembers()
 	fl[2].body = backupConf + "\tad dc functional level = 2016\n"
-	e16, err := Prepare(writeBackup(t, tarBytes(t, fl, true)), filepath.Join(dir, "c16"), "drill", "lab.test", target)
+	e16, err := Prepare(writeBackup(t, tarBytes(t, fl, true)), filepath.Join(dir, "c16"), "drill", "lab.test", target, "")
 	if err != nil || e16.FunctionalLevel != "2016" {
 		t.Fatalf("2016 backup: %+v %v", e16, err)
 	}
 	if g16, _ := os.ReadFile(filepath.Join(dir, "c16")); !strings.Contains(string(g16), "\tad dc functional level = 2016\n") {
 		t.Fatalf("generated for 2016:\n%s", g16)
 	}
+	// A container DC's backup names user.NTACL in its own smb.conf: that is
+	// never taken from it. Only the restoring host's choice counts.
+	ux := goodMembers()
+	ux[2].body = backupConf + "\tacl_xattr:security_acl_name = user.NTACL\n"
+	uxBackup := writeBackup(t, tarBytes(t, ux, true))
+	eux, err := Prepare(uxBackup, filepath.Join(dir, "cux"), "drill", "lab.test", target, "")
+	if gux, _ := os.ReadFile(filepath.Join(dir, "cux")); err != nil || eux.NTACLXattr != "" || strings.Contains(string(gux), "acl_xattr") {
+		t.Fatalf("from the backup: %+v %v\n%s", eux, err, gux)
+	}
+	eu, err := Prepare(uxBackup, filepath.Join(dir, "cu"), "drill", "lab.test", target, NTACLXattrUser)
+	if gu, _ := os.ReadFile(filepath.Join(dir, "cu")); err != nil || eu.NTACLXattr != NTACLXattrUser ||
+		!strings.Contains(string(gu), "\tacl_xattr:security_acl_name = user.NTACL\n") {
+		t.Fatalf("asked for: %+v %v\n%s", eu, err, gu)
+	}
+	if _, err := Prepare(uxBackup, filepath.Join(dir, "cbad"), "drill", "lab.test", target, "user.NTACL\ninclude = /etc/x"); err == nil {
+		t.Fatal("invalid NT ACL attribute accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cbad")); !os.IsNotExist(err) {
+		t.Fatal("configuration written for an invalid NT ACL attribute")
+	}
 	// A second Prepare does not overwrite (O_EXCL).
-	if _, err := Prepare(backup, cfg, "drill", "lab.test", target); err == nil {
+	if _, err := Prepare(backup, cfg, "drill", "lab.test", target, ""); err == nil {
 		t.Fatal("configuration overwritten")
 	}
 	// Finalize: samba-tool's output becomes the canonical file.
@@ -454,7 +571,7 @@ func TestPrepareAndFinalize(t *testing.T) {
 	// A hostile backup is refused before anything is written.
 	bad := goodMembers()
 	bad[2].body = backupConf + "\tinclude = /etc/shadow\n"
-	if _, err := Prepare(writeBackup(t, tarBytes(t, bad, false)), filepath.Join(dir, "c2"), "DRILL", "LAB.TEST", target); err == nil {
+	if _, err := Prepare(writeBackup(t, tarBytes(t, bad, false)), filepath.Join(dir, "c2"), "DRILL", "LAB.TEST", target, ""); err == nil {
 		t.Fatal("include accepted")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "c2")); !os.IsNotExist(err) {

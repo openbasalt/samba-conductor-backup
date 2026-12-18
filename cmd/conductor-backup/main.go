@@ -29,6 +29,7 @@ import (
 	"github.com/openbasalt/samba-conductor-backup/internal/drill"
 	"github.com/openbasalt/samba-conductor-backup/internal/restore"
 	"github.com/openbasalt/samba-conductor-backup/internal/runner"
+	"github.com/openbasalt/samba-conductor-backup/internal/sambaconf"
 	"github.com/openbasalt/samba-conductor-backup/internal/sign"
 	"github.com/openbasalt/samba-conductor-backup/internal/state"
 )
@@ -61,6 +62,7 @@ privileged part):
 Anywhere you can read the bucket (as root, with the offline key):
   restore ID|latest --identity FILE --target DIR --newservername NAME
           [--with-conductor-state] [--host-ip IP] [--destination N] [--accept-older]
+          [--ntacl-xattr security.NTACL|user.NTACL]
 
 On a drill host (root; never on a DC):
   drill [--now] [--backup ID] [--accept-older] [--accept-no-userns]
@@ -474,9 +476,16 @@ func cmdRestore(ctx context.Context, args []string) error {
 	hostIP := fs.String("host-ip", "", "IPv4 address of the restored DC (optional)")
 	only := fs.String("destination", "", "destination to restore from (default: the first)")
 	acceptOlder := fs.Bool("accept-older", false, "restore latest even when this host has seen a newer backup (newer ones were removed)")
+	ntaclXattr := fs.String("ntacl-xattr", sambaconf.NTACLXattrSecurity, "where the restored DC's Samba keeps NT ACLs: "+
+		sambaconf.NTACLXattrSecurity+" (Samba's default) or "+sambaconf.NTACLXattrUser+" (only for the DC container image, which has no CAP_SYS_ADMIN; "+
+		"unsafe on a host with local users, who could change the NT ACL of any file they can write)")
 	pos := parse(fs, args)
 	if len(pos) != 1 || *identity == "" || *target == "" || *name == "" {
 		return errors.New("usage: restore ID|latest --identity FILE --target DIR --newservername NAME")
+	}
+	xattr, err := sambaconf.ParseNTACLXattr(*ntaclXattr)
+	if err != nil {
+		return fmt.Errorf("--ntacl-xattr: %w", err)
 	}
 	cfg, err := config.Load(*path)
 	if err != nil {
@@ -492,7 +501,7 @@ func cmdRestore(ctx context.Context, args []string) error {
 	}
 	res, err := restore.Run(ctx, ss[0], runner.TrustedBackupKeys(cfg), restore.Options{Realm: cfg.Realm, BackupID: pos[0], Identities: ids,
 		Target: *target, NewServerName: *name, HostIP: *hostIP, WithConductorState: *withState, Seen: localMarks(cfg),
-		AcceptOlder: *acceptOlder}, os.Stdout)
+		AcceptOlder: *acceptOlder, NTACLXattr: xattr}, os.Stdout)
 	if err != nil {
 		return err
 	}

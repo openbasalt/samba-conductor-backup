@@ -144,7 +144,7 @@ func TestScriptInterpreter(t *testing.T) {
 			continue
 		}
 		if want == "/usr/bin/sh" {
-			// env: the first match in the sandbox's PATH.
+			// env: the first match in /usr/local/bin, /usr/bin, /bin.
 			if err != nil || filepath.Base(got) != "sh" {
 				t.Errorf("%q: %q %v", text, got, err)
 			}
