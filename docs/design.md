@@ -294,7 +294,11 @@ takes exactly `security.NTACL` (the default: no line) or `user.NTACL`
 (the line above, with that value, compared case-sensitively). The backup's
 own value plays no part, the drill always uses the default (its sandbox
 holds `CAP_SYS_ADMIN` in its user namespace), and nothing else about the
-parameter can be set.
+parameter can be set. `user.NTACL` is for the container image only: on a
+host, any local user who can write a file can change its `user.*`
+attributes and so its NT ACL, while `security.*` needs `CAP_SYS_ADMIN`.
+The restore warns when it runs with `user.NTACL` and holds `CAP_SYS_ADMIN`
+(a host as root).
 
 After a real restore, the operator's custom parameters (TLS files and
 DNS forwarders, for example) are in `etc/smb.conf.orig` for review; copy them over by
@@ -333,14 +337,34 @@ the interpreter of samba-tool's `#!` line in isolated mode, the restored
 configuration as its only argument), so both reads check `user.NTACL`. If
 a Samba version stops taking the attribute name from where that statement
 sets it, the direct read goes back to `security.NTACL`, finds nothing and
-the restore fails; it cannot pass without reading `user.NTACL`.
+the restore fails; it cannot pass without reading `user.NTACL`. The
+statement runs in isolated mode, so it finds Samba's modules only on the
+interpreter's own path: with a Samba built from source under
+`/usr/local/samba` it cannot import them, and the restore fails after the
+restored tree is in place.
 
 Samba serves SYSVOL and NETLOGON as the connecting user, so every user
-must be able to traverse the directories above them: `restore` creates
-`--target` with mode 0755, or adds read and search for group and others
-to an existing one (and says so). The backup's host files
-(`TARGET/files`), conductor's database (`TARGET/conductor`), Samba's
-private directory and the work directory keep their own 0700 modes.
+must be able to traverse the directories above them, whatever umask the
+restore ran under:
+
+- the directories `restore` creates for `--target` (the target and any
+  missing parent) are created 0700 and become 0755 only once the restore
+  succeeded;
+- an existing target is never changed: it must be searchable by others
+  and must not be writable by group or others, or the restore stops
+  before it downloads anything;
+- an existing parent that others cannot search (such as `/root`) is
+  reported at the start and in the next steps: the tree restored there
+  can be inspected, not served;
+- after the SYSVOL ACLs are made right, `TARGET/samba` and
+  `TARGET/samba/state` (which samba-tool creates under the umask) get
+  search for group and others, and `TARGET/samba/state/sysvol` gets read
+  and search too when it carries no POSIX ACL (with one, as Samba sets it,
+  the ACL decides). A symbolic link at any of them fails the restore.
+
+The backup's host files (`TARGET/files`), conductor's database
+(`TARGET/conductor`), Samba's private directory and the work directory keep
+their own 0700 modes.
 
 In the drill both run in the sandbox, as root of its user namespace, on
 the restore tmpfs it owns; the IDs in the POSIX ACLs (from 3000000, as

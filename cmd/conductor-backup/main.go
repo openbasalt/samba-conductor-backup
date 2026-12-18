@@ -477,7 +477,8 @@ func cmdRestore(ctx context.Context, args []string) error {
 	only := fs.String("destination", "", "destination to restore from (default: the first)")
 	acceptOlder := fs.Bool("accept-older", false, "restore latest even when this host has seen a newer backup (newer ones were removed)")
 	ntaclXattr := fs.String("ntacl-xattr", sambaconf.NTACLXattrSecurity, "where the restored DC's Samba keeps NT ACLs: "+
-		sambaconf.NTACLXattrSecurity+" (Samba's default) or "+sambaconf.NTACLXattrUser+" (a DC without CAP_SYS_ADMIN, such as the DC container image)")
+		sambaconf.NTACLXattrSecurity+" (Samba's default) or "+sambaconf.NTACLXattrUser+" (only for the DC container image, which has no CAP_SYS_ADMIN; "+
+		"unsafe on a host with local users, who could change the NT ACL of any file they can write)")
 	pos := parse(fs, args)
 	if len(pos) != 1 || *identity == "" || *target == "" || *name == "" {
 		return errors.New("usage: restore ID|latest --identity FILE --target DIR --newservername NAME")

@@ -73,7 +73,16 @@ a full-forest restore exercise (<https://github.com/openbasalt/samba-conductor/b
   `security.*` attributes (the DC container image, which has no
   `CAP_SYS_ADMIN`) restores with `--ntacl-xattr user.NTACL`: the
   configuration then names that attribute, and the SYSVOL ACLs are rebuilt
-  and checked there. The container image passes it on its own.
+  and checked there. The container image passes it on its own. Do not use
+  it on a host: any local user who can write a file can change its
+  `user.*` attributes, and so its NT ACL (the restore warns when the host
+  could write `security.NTACL`).
+- The restored DC serves SYSVOL from `--target`, as the connecting user,
+  so the restore creates the target (and missing parents) traversable by
+  every user once it succeeded, and opens the restored tree's way to
+  SYSVOL whatever the umask. An existing target must already be
+  searchable by others and writable only by root; a parent others cannot
+  search is reported (fine for inspecting the tree, not for serving it).
 - Restore drills (`drill`, on a drill host, never a DC): the newest backup
   is restored into a sandbox with no network (new network, mount, PID,
   UTS and IPC namespaces; loopback and a dummy interface only), a minimal
@@ -276,6 +285,11 @@ before risky local maintenance.
 
 ## Limits
 
+- `--ntacl-xattr user.NTACL` needs samba-tool's interpreter to import
+  Samba's Python modules from its own path (distribution packages, the
+  container image); with a Samba built from source under
+  `/usr/local/samba` the SYSVOL check cannot run and the restore fails
+  after the tree is in place.
 - SYSVOL NT ACLs are not in the backup (the backup account cannot read
   them): a restore rebuilds them from the group policy objects in the
   directory and verifies them. ACLs set by hand on SYSVOL files or folders
