@@ -335,6 +335,13 @@ a Samba version stops taking the attribute name from where that statement
 sets it, the direct read goes back to `security.NTACL`, finds nothing and
 the restore fails; it cannot pass without reading `user.NTACL`.
 
+Samba serves SYSVOL and NETLOGON as the connecting user, so every user
+must be able to traverse the directories above them: `restore` creates
+`--target` with mode 0755, or adds read and search for group and others
+to an existing one (and says so). The backup's host files
+(`TARGET/files`), conductor's database (`TARGET/conductor`), Samba's
+private directory and the work directory keep their own 0700 modes.
+
 In the drill both run in the sandbox, as root of its user namespace, on
 the restore tmpfs it owns; the IDs in the POSIX ACLs (from 3000000, as
 `idmap.ldb` hands them out) fall inside the mapped range. ACLs set by hand

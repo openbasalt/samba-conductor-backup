@@ -113,7 +113,7 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 		}
 	}
 	fmt.Fprintf(log, "backup %s from %s (%d bytes, sha256 %s)\n", b.ID, s.Name(), b.Manifest.Size, b.Manifest.SHA256)
-	if err := os.MkdirAll(o.Target, 0o700); err != nil {
+	if err := prepareTarget(o.Target, log); err != nil {
 		return nil, err
 	}
 	work, err := os.MkdirTemp(o.Target, ".restore-")
@@ -295,6 +295,37 @@ func tlsMode(param string) os.FileMode {
 		return 0o600
 	}
 	return 0o644
+}
+
+// prepareTarget creates the target directory, or takes the one there, and
+// makes sure every user can traverse it. The restored DC serves SYSVOL and
+// NETLOGON from TARGET/samba/state, and Samba opens those files as the
+// connecting user: with a target only root can enter, domain users and
+// computers are refused every group policy file (Access Denied) while
+// administrators are not. What must stay private keeps its own mode: the
+// work directory (0700, removed after the restore), the backup's host files
+// (TARGET/files, 0700), conductor's database (TARGET/conductor, 0700) and
+// Samba's private directory.
+func prepareTarget(target string, log io.Writer) error {
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return err
+	}
+	st, err := os.Lstat(target)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("--target %s is not a directory", target)
+	}
+	perm := st.Mode().Perm()
+	if perm&0o055 == 0o055 {
+		return nil
+	}
+	if err := os.Chmod(target, perm|0o055); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "target %s: mode %o -> %o (the DC serves SYSVOL from it to every domain user)\n", target, perm, perm|0o055)
+	return nil
 }
 
 // exists reports whether p is there (without following a final link).
