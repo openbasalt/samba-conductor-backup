@@ -48,7 +48,9 @@ func validMeta() *helper.ArchiveMeta {
 }
 
 func TestExtract(t *testing.T) {
+	//lint:ignore SA1019 X25519 recipients are the current backup format; the post-quantum move is an open decision
 	id, _ := age.GenerateX25519Identity()
+	//lint:ignore SA1019 X25519 recipients are the current backup format; the post-quantum move is an open decision
 	other, _ := age.GenerateX25519Identity()
 	members := map[string]string{"samba/samba-backup.tar.bz2": "BZh9…", "files/etc/samba/smb.conf": "[global]\n", "conductor/conductor.db": "SQLite"}
 	order := []string{"samba/samba-backup.tar.bz2", "files/etc/samba/smb.conf", "conductor/conductor.db"}
@@ -90,6 +92,7 @@ func TestExtract(t *testing.T) {
 }
 
 func TestIdentitiesAndShred(t *testing.T) {
+	//lint:ignore SA1019 X25519 recipients are the current backup format; the post-quantum move is an open decision
 	id, _ := age.GenerateX25519Identity()
 	f := filepath.Join(t.TempDir(), "key.txt")
 	_ = os.WriteFile(f, []byte("# created\n"+id.String()+"\n"), 0o644)

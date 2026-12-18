@@ -624,6 +624,12 @@ func cmdKeygen(args []string) error {
 		}
 		fmt.Println(k.Public().String())
 	case "age":
+		// Backup keys are X25519: the conductor helper accepts only X25519
+		// recipients and existing archives are encrypted to them. age 1.4
+		// deprecates X25519 for not being post-quantum; moving to hybrid (ML-KEM)
+		// keys is an open product decision (key type, recipients format,
+		// re-encryption of existing archives), so the exception stays until then.
+		//lint:ignore SA1019 X25519 recipients are the current backup format; the post-quantum move is an open decision
 		id, err := age.GenerateX25519Identity()
 		if err != nil {
 			return err
