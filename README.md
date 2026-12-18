@@ -5,11 +5,13 @@ drills, for Samba Conductor v2. Design: [docs/design.md](docs/design.md) and
 the family's [architecture.md](https://github.com/openbasalt/samba-conductor-docs/blob/main/architecture.md), recovery runbook
 <https://github.com/openbasalt/samba-conductor/blob/main/docs/restore.md>.
 
-Container image: `docker.io/openbasalt/samba-conductor-backup`, tags `0.1.1` and `latest` (the containers release; conductor-backup 0.1.0 inside), also on `ghcr.io/openbasalt` with the same digests, see [containers.md](https://github.com/openbasalt/samba-conductor-docs/blob/main/containers.md).
+Container image: `docker.io/openbasalt/samba-conductor-backup`, tags `0.3.1` and `latest` (the containers release; conductor-backup 0.2.1 inside), also on `ghcr.io/openbasalt` with the same digests, see [containers.md](https://github.com/openbasalt/samba-conductor-docs/blob/main/containers.md).
 
-Status: 0.2.0 released on 2026-11-24 (signed tag `v0.2.0`, packages
-`0.2.0-1` in the APT `stable` suite and in basalt-tools), built with Go
-1.27.4; the container image above still carries 0.1.0. 0.2.0 treats a
+Status: 0.2.1 released (signed tag `v0.2.1`, packages `0.2.1-1` in the
+APT `stable` suite and in basalt-tools), a security update of 0.2.0 built
+with Go 1.27.5 (standard library fixes) and age 1.4.0; keys stay X25519
+and archives written by 0.2.0 restore and drill unchanged. The container
+image above carries it. 0.2.0 treats a
 decrypted backup as untrusted input on the restore and drill hosts, runs
 the restored DC of a drill in a user namespace, refuses drills across
 Kerberos implementations, detects a rollback of the newest backup, and
