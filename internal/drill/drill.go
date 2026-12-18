@@ -388,7 +388,7 @@ func (d *Drill) drill(ctx context.Context, list []runner.Listed, backupID string
 		Samples: meta.Samples, Users: meta.Users, SambaBinary: d.Cfg.Drill.SambaBinary, SambaTool: d.Cfg.Drill.SambaTool,
 		TimeoutSeconds: d.Cfg.Drill.TimeoutMinutes * 60, ConfigFile: filepath.Join(work, "restore-smb.conf"),
 		UserNSBase: d.Cfg.Drill.UserNSBase, AcceptNoUserNS: acceptNoUserNS}
-	expect, err := sambaconf.Prepare(spec.BackupFile, spec.ConfigFile, spec.ServerName, spec.Realm, spec.TargetDir)
+	expect, err := sambaconf.Prepare(spec.BackupFile, spec.ConfigFile, spec.ServerName, spec.Realm, spec.TargetDir, "")
 	if err != nil {
 		return finish(err)
 	}

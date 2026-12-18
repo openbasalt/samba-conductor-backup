@@ -277,12 +277,24 @@ parameter keeps Samba's compiled-in default:
 | | `server role` | `active directory domain controller` |
 | | `private dir`, `lock dir`, `state directory`, `cache directory`, `binddns dir` | `TARGET/private`, `TARGET`, `TARGET/state`, `TARGET/cache`, `TARGET/bind-dns` |
 | | `ad dc functional level` | the backup's level (checked as above), only when the backup sets it; `make_smbconf` keeps it from the configuration samba-tool loaded |
+| | `acl_xattr:security_acl_name` | `user.NTACL`, only when the restoring host asks for it (`restore --ntacl-xattr user.NTACL`), never taken from the backup |
 | `[sysvol]` | `path`, `read only` | `TARGET/state/sysvol`, `no` |
 | `[netlogon]` | `path`, `read only` | `TARGET/state/sysvol/<realm>/scripts`, `no` |
 
 `TARGET` is samba-tool's target directory (the drill's throwaway restore
 directory, or `--target`/samba for `restore`). Paths are compared exactly,
 after cleaning, and may not contain substitutions (`%`).
+
+`acl_xattr:security_acl_name` names the extended attribute Samba keeps NT
+ACLs in. Samba's default, `security.NTACL`, needs `CAP_SYS_ADMIN` to
+write; a DC without it (the DC container image) keeps them in
+`user.NTACL`, and a restore on it with the default would have SYSVOL ACLs
+written to an attribute it may not write. So `restore --ntacl-xattr`
+takes exactly `security.NTACL` (the default: no line) or `user.NTACL`
+(the line above, with that value, compared case-sensitively). The backup's
+own value plays no part, the drill always uses the default (its sandbox
+holds `CAP_SYS_ADMIN` in its user namespace), and nothing else about the
+parameter can be set.
 
 After a real restore, the operator's custom parameters (TLS files and
 DNS forwarders, for example) are in `etc/smb.conf.orig` for review; copy them over by
@@ -309,6 +321,19 @@ restored `smb.conf` was checked:
    from the group policy objects in the restored directory;
 3. in every case run `samba-tool ntacl sysvolcheck`. A failure fails the
    restore, and fails the drill through its `sysvol_acl` check.
+
+With `--ntacl-xattr user.NTACL`, step 2 is the same command (the restored
+configuration names the attribute, and Samba's file system layer writes
+there). Step 3 cannot be `sysvolcheck` as is: it reads every ACL twice,
+through that layer and directly from the attribute, and its direct read is
+always `security.NTACL`, which such a DC never has. The restore runs the
+same samba-tool command instead with its direct read set to `user.NTACL`
+(a fixed Python statement before samba-tool's own entry point, run with
+the interpreter of samba-tool's `#!` line in isolated mode, the restored
+configuration as its only argument), so both reads check `user.NTACL`. If
+a Samba version stops taking the attribute name from where that statement
+sets it, the direct read goes back to `security.NTACL`, finds nothing and
+the restore fails; it cannot pass without reading `user.NTACL`.
 
 In the drill both run in the sandbox, as root of its user namespace, on
 the restore tmpfs it owns; the IDs in the POSIX ACLs (from 3000000, as

@@ -54,11 +54,15 @@ Apply the retention policy.
 .PP
 Anywhere with read access to the bucket (root, with the offline key):
 .TP
-.B restore ID|latest \-\-identity FILE \-\-target DIR \-\-newservername NAME [\-\-accept\-older]
+.B restore ID|latest \-\-identity FILE \-\-target DIR \-\-newservername NAME [\-\-accept\-older] [\-\-ntacl\-xattr security.NTACL|user.NTACL]
 Restore a backup with samba-tool domain backup restore. With latest, it
 prints the backup's age and refuses when this host has seen a newer backup
 (on a domain controller or a drill host) that is no longer there, unless
-\-\-accept\-older is given.
+\-\-accept\-older is given. \-\-ntacl\-xattr user.NTACL is for a domain
+controller whose Samba keeps NT ACLs in user.NTACL because it may not write
+security.* attributes (the DC container image): the restore configuration
+names that attribute and the SYSVOL ACLs are rebuilt and checked there. The
+default, security.NTACL, is Samba's own.
 .PP
 On a drill host (root, never a domain controller):
 .TP

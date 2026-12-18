@@ -51,6 +51,13 @@ type Options struct {
 	// AcceptOlder.
 	Seen        []runner.Mark
 	AcceptOlder bool
+	// NTACLXattr is where the restored DC's Samba keeps NT ACLs
+	// (--ntacl-xattr, read with sambaconf.ParseNTACLXattr): "" for Samba's
+	// default (security.NTACL), or sambaconf.NTACLXattrUser for a DC that
+	// may not write security.* attributes (a container without
+	// CAP_SYS_ADMIN). It goes into the restore's configuration and decides
+	// how the SYSVOL ACLs are checked.
+	NTACLXattr string
 	// Now is the clock (tests).
 	Now func() time.Time
 }
@@ -80,6 +87,9 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 	}
 	if !filepath.IsAbs(o.Target) || filepath.Clean(o.Target) != o.Target {
 		return nil, errors.New("--target must be a clean absolute path")
+	}
+	if o.NTACLXattr != "" && o.NTACLXattr != sambaconf.NTACLXattrUser {
+		return nil, fmt.Errorf("invalid NT ACL attribute %q", o.NTACLXattr)
 	}
 	sambaDir := filepath.Join(o.Target, "samba")
 	if entries, err := os.ReadDir(sambaDir); err == nil && len(entries) > 0 {
@@ -170,9 +180,12 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 	// the backup file was scanned for links and names leaving the target.
 	op := sambaconf.RestoreOp{DomainBackupRestore: sambatool.DomainBackupRestore{BackupFile: filepath.Join(plain, filepath.FromSlash(meta.SambaFile)),
 		TargetDir: sambaDir, NewServerName: name, HostIP: o.HostIP}, ConfigFile: filepath.Join(work, "restore-smb.conf")}
-	expect, err := sambaconf.Prepare(op.BackupFile, op.ConfigFile, name, o.Realm, sambaDir)
+	expect, err := sambaconf.Prepare(op.BackupFile, op.ConfigFile, name, o.Realm, sambaDir, o.NTACLXattr)
 	if err != nil {
 		return nil, err
+	}
+	if expect.NTACLXattr != "" {
+		fmt.Fprintf(log, "NT ACLs in %s (acl_xattr:security_acl_name, --ntacl-xattr)\n", expect.NTACLXattr)
 	}
 	cmdline, err := sambatool.Preview(r, op)
 	if err != nil {
@@ -196,7 +209,7 @@ func Run(ctx context.Context, s dest.Store, trusted []sign.PublicKey, o Options,
 	if !expect.SysvolNTACLs {
 		fmt.Fprintln(log, "warning: the backup carries no sysvol NT ACLs; rebuilding them from the directory (samba-tool ntacl sysvolreset)")
 	}
-	aclDetail, err := sambaconf.SysvolACLs(ctx, r, filepath.Join(sambaDir, "etc", "smb.conf"), expect.SysvolNTACLs)
+	aclDetail, err := sambaconf.SysvolACLs(ctx, r, filepath.Join(sambaDir, "etc", "smb.conf"), expect.SysvolNTACLs, expect.NTACLXattr)
 	if err != nil {
 		return nil, fmt.Errorf("%w (the restored domain is in %s)", err, sambaDir)
 	}

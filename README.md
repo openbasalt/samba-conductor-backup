@@ -69,6 +69,11 @@ a full-forest restore exercise (<https://github.com/openbasalt/samba-conductor/b
   restore), and the exact next steps. The backup's own `smb.conf` is never loaded:
   samba-tool restores with an allowlisted configuration (see
   [docs/design.md](docs/design.md#what-a-backup-can-make-the-restoring-host-do)).
+  A DC whose Samba keeps NT ACLs in `user.NTACL` because it may not write
+  `security.*` attributes (the DC container image, which has no
+  `CAP_SYS_ADMIN`) restores with `--ntacl-xattr user.NTACL`: the
+  configuration then names that attribute, and the SYSVOL ACLs are rebuilt
+  and checked there. The container image passes it on its own.
 - Restore drills (`drill`, on a drill host, never a DC): the newest backup
   is restored into a sandbox with no network (new network, mount, PID,
   UTS and IPC namespaces; loopback and a dummy interface only), a minimal
@@ -252,6 +257,7 @@ conductor-backup list [--destination N]
 conductor-backup verify ID|latest           # download + SHA-256, no decryption
 conductor-backup prune [--dry-run]
 conductor-backup restore ID|latest --identity KEY --target DIR --newservername NAME [--with-conductor-state] [--host-ip IP] [--accept-older]
+                         [--ntacl-xattr security.NTACL|user.NTACL]   # default security.NTACL (Samba's)
 conductor-backup drill [--now] [--backup ID] [--accept-older] [--accept-no-userns]
 conductor-backup keygen signing|age --out FILE
 conductor-backup pubkey FILE
