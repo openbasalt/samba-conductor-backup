@@ -49,6 +49,7 @@ func newFixture(t *testing.T) *fixture {
 	store, _ := dest.Open(cfg, cfg.Destinations[0])
 	dcKey, _ := sign.Generate()
 	drillKey, _ := sign.Generate()
+	//lint:ignore SA1019 X25519 recipients are the current backup format; the post-quantum move is an open decision
 	id, _ := age.GenerateX25519Identity()
 	f := &fixture{store: store, dcKey: dcKey, drillID: id, now: time.Date(2026, 10, 3, 4, 0, 0, 0, time.UTC)}
 	f.d = &Drill{Cfg: cfg, Store: store, Trusted: []sign.PublicKey{dcKey.Public()}, Key: drillKey, Identities: []age.Identity{id},
@@ -208,6 +209,7 @@ func TestDrillOnRequest(t *testing.T) {
 func TestDrillFailures(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
+	//lint:ignore SA1019 X25519 recipients are the current backup format; the post-quantum move is an open decision
 	other, _ := age.GenerateX25519Identity()
 	// Encrypted to someone else: the drill identity cannot decrypt it.
 	f.putBackup(t, "20261003T023000Z-dc1", other.Recipient())
